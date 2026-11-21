@@ -8,6 +8,7 @@ package main
 
 import (
 	"archive/tar"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,9 +17,9 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/enigmacurry/backup-volume/internal/errwrap"
 	"github.com/klauspost/compress/zstd"
 	"github.com/klauspost/pgzip"
-	"github.com/enigmacurry/backup-volume/internal/errwrap"
 )
 
 func createArchive(files []string, inputFilePath, outputFilePath string, compression string, compressionConcurrency int) error {
@@ -160,12 +161,37 @@ func writeTarball(path string, tarWriter *tar.Writer, prefix string) error {
 	}
 	defer file.Close()
 
-	_, err = io.Copy(tarWriter, file)
-	if err != nil {
+	// A file can change size while it is being archived (e.g. a live
+	// database being checkpointed). Copy exactly the size that was recorded
+	// in the header so that a shrinking or growing file does not abort the
+	// whole archive: pad short reads with zeros, the same way GNU tar does.
+	written, err := io.CopyN(tarWriter, file, header.Size)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return errwrap.Wrap(err, fmt.Sprintf("error copying %s to tar writer", path))
+	}
+	if written < header.Size {
+		fmt.Fprintf(
+			os.Stderr,
+			"warning: %s shrank by %d byte(s) while being archived, padding with zeros\n",
+			path,
+			header.Size-written,
+		)
+		if _, err := io.CopyN(tarWriter, zeroReader{}, header.Size-written); err != nil {
+			return errwrap.Wrap(err, fmt.Sprintf("error padding %s in tar writer", path))
+		}
 	}
 
 	return nil
+}
+
+// zeroReader yields an infinite stream of zero bytes.
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 0
+	}
+	return len(p), nil
 }
 
 type passThroughWriteCloser struct {
