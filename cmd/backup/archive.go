@@ -125,6 +125,12 @@ func getCompressionWriter(file *os.File, algo string, concurrency int) (io.Write
 func writeTarball(path string, tarWriter *tar.Writer, prefix string) error {
 	fileInfo, err := os.Lstat(path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// The file was removed after the list of files to archive was
+			// collected. Nothing has been written for it yet, so skip it.
+			fmt.Fprintf(os.Stderr, "warning: %s was removed while archiving, skipping\n", path)
+			return nil
+		}
 		return errwrap.Wrap(err, fmt.Sprintf("error getting file info for %s", path))
 	}
 
@@ -136,6 +142,10 @@ func writeTarball(path string, tarWriter *tar.Writer, prefix string) error {
 	if fileInfo.Mode()&os.ModeSymlink == os.ModeSymlink {
 		var err error
 		if link, err = os.Readlink(path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				fmt.Fprintf(os.Stderr, "warning: %s was removed while archiving, skipping\n", path)
+				return nil
+			}
 			return errwrap.Wrap(err, fmt.Sprintf("error resolving symlink %s", path))
 		}
 	}
@@ -146,20 +156,29 @@ func writeTarball(path string, tarWriter *tar.Writer, prefix string) error {
 	}
 	header.Name = strings.TrimPrefix(path, prefix)
 
-	err = tarWriter.WriteHeader(header)
-	if err != nil {
+	// Open regular files before writing their header, so that a file that
+	// disappears in between can be skipped without leaving a half-written
+	// entry in the tar stream.
+	var file *os.File
+	if fileInfo.Mode().IsRegular() {
+		file, err = os.Open(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				fmt.Fprintf(os.Stderr, "warning: %s was removed while archiving, skipping\n", path)
+				return nil
+			}
+			return errwrap.Wrap(err, fmt.Sprintf("error opening %s", path))
+		}
+		defer file.Close()
+	}
+
+	if err := tarWriter.WriteHeader(header); err != nil {
 		return errwrap.Wrap(err, "error writing file info header")
 	}
 
-	if !fileInfo.Mode().IsRegular() {
+	if file == nil {
 		return nil
 	}
-
-	file, err := os.Open(path)
-	if err != nil {
-		return errwrap.Wrap(err, fmt.Sprintf("error opening %s", path))
-	}
-	defer file.Close()
 
 	// A file can change size while it is being archived (e.g. a live
 	// database being checkpointed). Copy exactly the size that was recorded
