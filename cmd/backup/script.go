@@ -54,7 +54,7 @@ func newScript(c *Config) *script {
 	stdOut, logBuffer := buffer(os.Stdout)
 	return &script{
 		c:      c,
-		logger: slog.New(slog.NewTextHandler(stdOut, nil)),
+		logger: newLogger(stdOut),
 		stats: &Stats{
 			StartTime: time.Now(),
 			LogOutput: logBuffer,

@@ -135,6 +135,7 @@ func (b *azureBlobStorage) Copy(file string) error {
 	if err != nil {
 		return errwrap.Wrap(err, fmt.Sprintf("error uploading file %s", file))
 	}
+	b.Log(storage.LogLevelInfo, b.Name(), "Uploaded a copy of backup '%s'.", file)
 	return nil
 }
 
