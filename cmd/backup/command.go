@@ -23,7 +23,7 @@ type command struct {
 
 func newCommand() *command {
 	return &command{
-		logger: slog.New(slog.NewTextHandler(os.Stdout, nil)),
+		logger: newLogger(os.Stdout),
 	}
 }
 

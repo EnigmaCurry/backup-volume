@@ -160,12 +160,12 @@ func (s *script) doEncrypt(
 ) (outerr error) {
 	encFile := fmt.Sprintf("%s.%s", s.file, extension)
 	s.registerHook(hookLevelPlumbing, func(error) error {
+		s.logger.Info(
+			fmt.Sprintf("Removing encrypted file `%s`.", encFile),
+		)
 		if err := remove(encFile); err != nil {
 			return errwrap.Wrap(err, "error removing encrypted file")
 		}
-		s.logger.Info(
-			fmt.Sprintf("Removed encrypted file `%s`.", encFile),
-		)
 		return nil
 	})
 
@@ -199,6 +199,9 @@ func (s *script) doEncrypt(
 		}
 	}()
 
+	s.logger.Info(
+		fmt.Sprintf("Encrypting backup `%s` as `%s`.", s.file, encFile),
+	)
 	if _, err := io.Copy(dst, src); err != nil {
 		return errwrap.Wrap(err, "error writing ciphertext to file")
 	}

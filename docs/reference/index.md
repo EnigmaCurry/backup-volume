@@ -425,6 +425,15 @@ You can populate below template according to your requirements and use it as you
 
 # LOCK_TIMEOUT="60m"
 
+########### LOGGING
+
+# Log verbosity: "debug", "info", "warn" or "error".
+# At "info" (the default) the tool logs the start of each backup phase and
+# periodic progress while the archive is being written, so long runs do not
+# look like they are hung.
+
+# BACKUP_LOG_LEVEL="info"
+
 ########### EMAIL NOTIFICATIONS
 
 # ************************************************************************
