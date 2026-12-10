@@ -10,18 +10,73 @@ import (
 	"archive/tar"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
+	"github.com/enigmacurry/backup-volume/internal/errwrap"
 	"github.com/klauspost/compress/zstd"
 	"github.com/klauspost/pgzip"
-	"github.com/enigmacurry/backup-volume/internal/errwrap"
 )
 
-func createArchive(files []string, inputFilePath, outputFilePath string, compression string, compressionConcurrency int) error {
+// archiveProgress logs periodic progress while files are written to the
+// archive, so a long-running compression does not look like it is hung.
+type archiveProgress struct {
+	logger     *slog.Logger
+	totalFiles int
+	filesDone  int
+	bytesDone  int64
+	lastLog    time.Time
+}
+
+const archiveProgressInterval = 10 * time.Second
+
+func newArchiveProgress(logger *slog.Logger, totalFiles int) *archiveProgress {
+	return &archiveProgress{
+		logger:     logger,
+		totalFiles: totalFiles,
+		lastLog:    time.Now(),
+	}
+}
+
+func (p *archiveProgress) addBytes(n int) {
+	p.bytesDone += int64(n)
+	p.maybeLog()
+}
+
+func (p *archiveProgress) fileDone() {
+	p.filesDone++
+	p.maybeLog()
+}
+
+func (p *archiveProgress) maybeLog() {
+	if p.logger == nil || time.Since(p.lastLog) < archiveProgressInterval {
+		return
+	}
+	p.lastLog = time.Now()
+	p.logger.Info(
+		"Archive progress",
+		"files", fmt.Sprintf("%d/%d", p.filesDone, p.totalFiles),
+		"bytes", formatBytes(uint64(p.bytesDone), false),
+	)
+}
+
+type progressReader struct {
+	reader   io.Reader
+	progress *archiveProgress
+}
+
+func (r *progressReader) Read(b []byte) (int, error) {
+	n, err := r.reader.Read(b)
+	r.progress.addBytes(n)
+	return n, err
+}
+
+func createArchive(files []string, inputFilePath, outputFilePath string, compression string, compressionConcurrency int, logger *slog.Logger) error {
 	_, outputFilePath, err := makeAbsolute(stripTrailingSlashes(inputFilePath), outputFilePath)
 	if err != nil {
 		return errwrap.Wrap(err, "error transposing given file paths")
@@ -30,7 +85,7 @@ func createArchive(files []string, inputFilePath, outputFilePath string, compres
 		return errwrap.Wrap(err, "error creating output file path")
 	}
 
-	if err := compress(files, outputFilePath, compression, compressionConcurrency); err != nil {
+	if err := compress(files, outputFilePath, compression, compressionConcurrency, logger); err != nil {
 		return errwrap.Wrap(err, "error creating archive")
 	}
 
@@ -54,7 +109,7 @@ func makeAbsolute(inputFilePath, outputFilePath string) (string, string, error) 
 	return inputFilePath, outputFilePath, err
 }
 
-func compress(paths []string, outFilePath, algo string, concurrency int) error {
+func compress(paths []string, outFilePath, algo string, concurrency int, logger *slog.Logger) error {
 	file, err := os.Create(outFilePath)
 	if err != nil {
 		return errwrap.Wrap(err, "error creating out file")
@@ -66,9 +121,10 @@ func compress(paths []string, outFilePath, algo string, concurrency int) error {
 		return errwrap.Wrap(err, "error getting compression writer")
 	}
 	tarWriter := tar.NewWriter(compressWriter)
+	progress := newArchiveProgress(logger, len(paths))
 
 	for _, p := range paths {
-		if err := writeTarball(p, tarWriter, prefix); err != nil {
+		if err := writeTarball(p, tarWriter, prefix, progress); err != nil {
 			return errwrap.Wrap(err, fmt.Sprintf("error writing %s to archive", p))
 		}
 	}
@@ -121,7 +177,7 @@ func getCompressionWriter(file *os.File, algo string, concurrency int) (io.Write
 	}
 }
 
-func writeTarball(path string, tarWriter *tar.Writer, prefix string) error {
+func writeTarball(path string, tarWriter *tar.Writer, prefix string, progress *archiveProgress) error {
 	fileInfo, err := os.Lstat(path)
 	if err != nil {
 		return errwrap.Wrap(err, fmt.Sprintf("error getting file info for %s", path))
@@ -160,10 +216,11 @@ func writeTarball(path string, tarWriter *tar.Writer, prefix string) error {
 	}
 	defer file.Close()
 
-	_, err = io.Copy(tarWriter, file)
+	_, err = io.Copy(tarWriter, &progressReader{reader: file, progress: progress})
 	if err != nil {
 		return errwrap.Wrap(err, fmt.Sprintf("error copying %s to tar writer", path))
 	}
+	progress.fileDone()
 
 	return nil
 }

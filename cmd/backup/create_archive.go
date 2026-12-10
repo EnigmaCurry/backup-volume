@@ -27,14 +27,17 @@ func (s *script) createArchive() error {
 		backupSources = filepath.Join("/tmp", s.c.BackupSources)
 		// copy before compressing guard against a situation where backup folder's content are still growing.
 		s.registerHook(hookLevelPlumbing, func(error) error {
+			s.logger.Info(
+				fmt.Sprintf("Removing snapshot `%s`.", backupSources),
+			)
 			if err := remove(backupSources); err != nil {
 				return errwrap.Wrap(err, "error removing snapshot")
 			}
-			s.logger.Info(
-				fmt.Sprintf("Removed snapshot `%s`.", backupSources),
-			)
 			return nil
 		})
+		s.logger.Info(
+			fmt.Sprintf("Copying `%s` to snapshot `%s`.", s.c.BackupSources, backupSources),
+		)
 		if err := copy.Copy(s.c.BackupSources, backupSources, copy.Options{
 			PreserveTimes: true,
 			PreserveOwner: true,
@@ -48,12 +51,12 @@ func (s *script) createArchive() error {
 
 	tarFile := s.file
 	s.registerHook(hookLevelPlumbing, func(error) error {
+		s.logger.Info(
+			fmt.Sprintf("Removing tar file `%s`.", tarFile),
+		)
 		if err := remove(tarFile); err != nil {
 			return errwrap.Wrap(err, "error removing tar file")
 		}
-		s.logger.Info(
-			fmt.Sprintf("Removed tar file `%s`.", tarFile),
-		)
 		return nil
 	})
 
@@ -61,6 +64,10 @@ func (s *script) createArchive() error {
 	if err != nil {
 		return errwrap.Wrap(err, "error getting absolute path")
 	}
+
+	s.logger.Info(
+		fmt.Sprintf("Collecting files to back up from `%s`.", backupPath),
+	)
 
 	var filesEligibleForBackup []string
 	if err := filepath.WalkDir(backupPath, func(path string, di fs.DirEntry, err error) error {
@@ -77,7 +84,20 @@ func (s *script) createArchive() error {
 		return errwrap.Wrap(err, "error walking filesystem tree")
 	}
 
-	if err := createArchive(filesEligibleForBackup, backupSources, tarFile, s.c.BackupCompression.String(), s.c.GzipParallelism.Int()); err != nil {
+	s.logger.Info(
+		fmt.Sprintf("Found %d files to archive.", len(filesEligibleForBackup)),
+	)
+
+	s.logger.Info(
+		fmt.Sprintf(
+			"Creating %s archive of %d files at `%s`.",
+			s.c.BackupCompression.String(),
+			len(filesEligibleForBackup),
+			tarFile,
+		),
+	)
+
+	if err := createArchive(filesEligibleForBackup, backupSources, tarFile, s.c.BackupCompression.String(), s.c.GzipParallelism.Int(), s.logger); err != nil {
 		return errwrap.Wrap(err, "error compressing backup folder")
 	}
 
