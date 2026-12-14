@@ -178,6 +178,11 @@ func getCompressionWriter(file *os.File, algo string, concurrency int) (io.Write
 	}
 }
 
+// openArchiveFile opens regular files while an archive is written.
+// Tests replace it to simulate a file that disappears or changes size
+// after its size has already been recorded in the tar header.
+var openArchiveFile = os.Open
+
 func writeTarball(path string, tarWriter *tar.Writer, prefix string, progress *archiveProgress) error {
 	fileInfo, err := os.Lstat(path)
 	if err != nil {
@@ -217,7 +222,7 @@ func writeTarball(path string, tarWriter *tar.Writer, prefix string, progress *a
 	// entry in the tar stream.
 	var file *os.File
 	if fileInfo.Mode().IsRegular() {
-		file, err = os.Open(path)
+		file, err = openArchiveFile(path)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				fmt.Fprintf(os.Stderr, "warning: %s was removed while archiving, skipping\n", path)
