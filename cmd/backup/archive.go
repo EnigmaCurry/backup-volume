@@ -11,18 +11,73 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/enigmacurry/backup-volume/internal/errwrap"
 	"github.com/klauspost/compress/zstd"
 	"github.com/klauspost/pgzip"
 )
 
-func createArchive(files []string, inputFilePath, outputFilePath string, compression string, compressionConcurrency int) error {
+// archiveProgress logs periodic progress while files are written to the
+// archive, so a long-running compression does not look like it is hung.
+type archiveProgress struct {
+	logger     *slog.Logger
+	totalFiles int
+	filesDone  int
+	bytesDone  int64
+	lastLog    time.Time
+}
+
+const archiveProgressInterval = 10 * time.Second
+
+func newArchiveProgress(logger *slog.Logger, totalFiles int) *archiveProgress {
+	return &archiveProgress{
+		logger:     logger,
+		totalFiles: totalFiles,
+		lastLog:    time.Now(),
+	}
+}
+
+func (p *archiveProgress) addBytes(n int) {
+	p.bytesDone += int64(n)
+	p.maybeLog()
+}
+
+func (p *archiveProgress) fileDone() {
+	p.filesDone++
+	p.maybeLog()
+}
+
+func (p *archiveProgress) maybeLog() {
+	if p.logger == nil || time.Since(p.lastLog) < archiveProgressInterval {
+		return
+	}
+	p.lastLog = time.Now()
+	p.logger.Info(
+		"Archive progress",
+		"files", fmt.Sprintf("%d/%d", p.filesDone, p.totalFiles),
+		"bytes", formatBytes(uint64(p.bytesDone), false),
+	)
+}
+
+type progressReader struct {
+	reader   io.Reader
+	progress *archiveProgress
+}
+
+func (r *progressReader) Read(b []byte) (int, error) {
+	n, err := r.reader.Read(b)
+	r.progress.addBytes(n)
+	return n, err
+}
+
+func createArchive(files []string, inputFilePath, outputFilePath string, compression string, compressionConcurrency int, logger *slog.Logger) error {
 	_, outputFilePath, err := makeAbsolute(stripTrailingSlashes(inputFilePath), outputFilePath)
 	if err != nil {
 		return errwrap.Wrap(err, "error transposing given file paths")
@@ -31,7 +86,7 @@ func createArchive(files []string, inputFilePath, outputFilePath string, compres
 		return errwrap.Wrap(err, "error creating output file path")
 	}
 
-	if err := compress(files, outputFilePath, compression, compressionConcurrency); err != nil {
+	if err := compress(files, outputFilePath, compression, compressionConcurrency, logger); err != nil {
 		return errwrap.Wrap(err, "error creating archive")
 	}
 
@@ -55,7 +110,7 @@ func makeAbsolute(inputFilePath, outputFilePath string) (string, string, error) 
 	return inputFilePath, outputFilePath, err
 }
 
-func compress(paths []string, outFilePath, algo string, concurrency int) error {
+func compress(paths []string, outFilePath, algo string, concurrency int, logger *slog.Logger) error {
 	file, err := os.Create(outFilePath)
 	if err != nil {
 		return errwrap.Wrap(err, "error creating out file")
@@ -67,9 +122,10 @@ func compress(paths []string, outFilePath, algo string, concurrency int) error {
 		return errwrap.Wrap(err, "error getting compression writer")
 	}
 	tarWriter := tar.NewWriter(compressWriter)
+	progress := newArchiveProgress(logger, len(paths))
 
 	for _, p := range paths {
-		if err := writeTarball(p, tarWriter, prefix); err != nil {
+		if err := writeTarball(p, tarWriter, prefix, progress); err != nil {
 			return errwrap.Wrap(err, fmt.Sprintf("error writing %s to archive", p))
 		}
 	}
@@ -122,7 +178,12 @@ func getCompressionWriter(file *os.File, algo string, concurrency int) (io.Write
 	}
 }
 
-func writeTarball(path string, tarWriter *tar.Writer, prefix string) error {
+// openArchiveFile opens regular files while an archive is written.
+// Tests replace it to simulate a file that disappears or changes size
+// after its size has already been recorded in the tar header.
+var openArchiveFile = os.Open
+
+func writeTarball(path string, tarWriter *tar.Writer, prefix string, progress *archiveProgress) error {
 	fileInfo, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -161,7 +222,7 @@ func writeTarball(path string, tarWriter *tar.Writer, prefix string) error {
 	// entry in the tar stream.
 	var file *os.File
 	if fileInfo.Mode().IsRegular() {
-		file, err = os.Open(path)
+		file, err = openArchiveFile(path)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				fmt.Fprintf(os.Stderr, "warning: %s was removed while archiving, skipping\n", path)
@@ -184,7 +245,9 @@ func writeTarball(path string, tarWriter *tar.Writer, prefix string) error {
 	// database being checkpointed). Copy exactly the size that was recorded
 	// in the header so that a shrinking or growing file does not abort the
 	// whole archive: pad short reads with zeros, the same way GNU tar does.
-	written, err := io.CopyN(tarWriter, file, header.Size)
+	// The progress reader counts bytes actually read from the file, including
+	// within a single large file. Zero padding is not data read from the source.
+	written, err := io.CopyN(tarWriter, &progressReader{reader: file, progress: progress}, header.Size)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return errwrap.Wrap(err, fmt.Sprintf("error copying %s to tar writer", path))
 	}
@@ -199,6 +262,7 @@ func writeTarball(path string, tarWriter *tar.Writer, prefix string) error {
 			return errwrap.Wrap(err, fmt.Sprintf("error padding %s in tar writer", path))
 		}
 	}
+	progress.fileDone()
 
 	return nil
 }

@@ -33,6 +33,9 @@ func (s *script) pruneBackups() error {
 				)
 				return nil
 			}
+			s.logger.Info(
+				fmt.Sprintf("Pruning backups on storage backend `%s` older than `%s`.", b.Name(), deadline.Format(time.RFC3339)),
+			)
 			stats, err := b.Prune(deadline, s.c.BackupPruningPrefix)
 			if err != nil {
 				return err

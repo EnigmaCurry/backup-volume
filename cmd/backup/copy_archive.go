@@ -4,6 +4,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path"
 
@@ -30,6 +31,9 @@ func (s *script) copyArchive() error {
 	for _, backend := range s.storages {
 		b := backend
 		eg.Go(func() error {
+			s.logger.Info(
+				fmt.Sprintf("Copying backup `%s` to storage backend `%s`.", name, b.Name()),
+			)
 			return b.Copy(s.file)
 		})
 	}
