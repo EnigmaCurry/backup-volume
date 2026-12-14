@@ -1,0 +1,26 @@
+services:
+  backup:
+    image: enigmacurry/backup-volume:${TEST_VERSION:-canary}
+    # No auto-restart: the crash scenario must be able to kill the backup
+    # container and observe the stopped app before starting it again.
+    restart: "no"
+    environment:
+      BACKUP_CRON_EXPRESSION: 0 0 5 31 2 ?
+      BACKUP_COMPRESSION: none
+      BACKUP_RETENTION_DAYS: '7'
+    volumes:
+      - app_data:/backup/app_data:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - state:/var/lib/backup-volume
+      - ${LOCAL_DIR:-./local}:/archive
+
+  app:
+    image: traefik/whoami:latest
+    labels:
+      - backup-volume.stop-during-backup=true
+    volumes:
+      - app_data:/data
+
+volumes:
+  app_data:
+  state:

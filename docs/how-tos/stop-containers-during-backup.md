@@ -36,3 +36,38 @@ services:
 volumes:
   data:
 ```
+
+## If a backup is interrupted
+
+Before stopping a container (or scaling down a Swarm service), the backup
+records it in a state file under `BACKUP_STATE_DIR` (default
+`/var/lib/backup-volume`). If the backup process is killed hard (OOM, `SIGKILL`,
+host reboot) before it can restart what it stopped, the next start of the
+backup container reads that record and restarts anything that is still
+stopped. This reconciliation always runs; there is nothing to enable.
+
+Mount a volume at `/var/lib/backup-volume` so the record survives recreation
+of the backup container:
+
+```yml
+services:
+  backup:
+    image: enigmacurry/backup-volume:v2
+    volumes:
+      - backup_state:/var/lib/backup-volume
+      # ... other volumes ...
+
+volumes:
+  backup_state:
+```
+
+Graceful stops (`docker stop`, `SIGTERM`) do not need this: the running backup
+finishes its restart step before exiting.
+
+If the backup container itself is stopped and never started again, nothing
+can restart the labeled containers from inside it. Start them manually:
+
+```sh
+docker ps -a --filter label=backup-volume.stop-during-backup=true --filter status=exited
+docker start <container id>
+```

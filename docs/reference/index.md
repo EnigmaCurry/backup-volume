@@ -367,6 +367,14 @@ You can populate below template according to your requirements and use it as you
 
 # BACKUP_STOP_SERVICE_TIMEOUT="5m"
 
+# Before stopping containers or scaling down services, the backup records them
+# in a state file in this directory. If a backup run is interrupted (e.g. the
+# process is killed), the next start of the backup container restarts anything
+# that was left stopped. Mount a volume here so the record survives container
+# recreation. Defaults to /var/lib/backup-volume.
+
+# BACKUP_STATE_DIR="/var/lib/backup-volume"
+
 ########### EXECUTING COMMANDS IN CONTAINERS PRE/POST BACKUP
 
 # It is possible to define commands to be run in any container before and after
