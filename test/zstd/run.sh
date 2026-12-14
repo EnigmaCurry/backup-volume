@@ -12,10 +12,10 @@ docker volume create app_data
 LOCAL_DIR=$(mktemp -d)
 
 docker run -d -q \
-  --name enigmacurry \
+  --name offen \
   --network test_network \
-  -v app_data:/var/opt/enigmacurry/ \
-  enigmacurry/enigmacurry:latest
+  -v app_data:/var/opt/offen/ \
+  offen/offen:latest
 
 sleep 10
 
@@ -31,7 +31,7 @@ docker run --rm -q \
 
 tmp_dir=$(mktemp -d)
 tar -xvf "$LOCAL_DIR/test.tar.zst" --zstd -C $tmp_dir
-if [ ! -f "$tmp_dir/backup/app_data/enigmacurry.db" ]; then
+if [ ! -f "$tmp_dir/backup/app_data/offen.db" ]; then
   fail "Could not find expected file in untared archive."
 fi
 pass "Found relevant files in untared local backup."

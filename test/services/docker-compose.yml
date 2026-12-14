@@ -31,8 +31,8 @@ services:
       - pg_data:/backup/pg_data:ro
       - /var/run/docker.sock:/var/run/docker.sock
 
-  enigmacurry:
-    image: enigmacurry/enigmacurry:latest
+  offen:
+    image: offen/offen:latest
     deploy:
       labels:
         - backup-volume.stop-during-backup=true

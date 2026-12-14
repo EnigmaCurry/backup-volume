@@ -33,12 +33,12 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${CERT_DIR:-.}/rootCA.crt:/root/minio-rootCA.crt
 
-  enigmacurry:
-    image: enigmacurry/enigmacurry:latest
+  offen:
+    image: offen/offen:latest
     labels:
       - backup-volume.stop-during-backup=true
     volumes:
-      - app_data:/var/opt/enigmacurry
+      - app_data:/var/opt/offen
 
 volumes:
   minio_backup_data:

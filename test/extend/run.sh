@@ -22,6 +22,6 @@ sleep 5
 
 expect_running_containers "2"
 
-if [ ! -f "$LOCAL_DIR/app_data/enigmacurry.db" ]; then
+if [ ! -f "$LOCAL_DIR/app_data/offen.db" ]; then
   fail "Could not find expected file in untared archive."
 fi

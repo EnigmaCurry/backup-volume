@@ -22,7 +22,7 @@ expect_running_containers 3
 docker run --rm \
   -v ssh_backup_data:/ssh_data \
   alpine \
-  ash -c 'tar -xvf /ssh_data/test-hostnametoken.tar.gz -C /tmp && test -f /tmp/backup/app_data/enigmacurry.db'
+  ash -c 'tar -xvf /ssh_data/test-hostnametoken.tar.gz -C /tmp && test -f /tmp/backup/app_data/offen.db'
 
 pass "Found relevant files in decrypted and untared remote backups."
 

@@ -30,12 +30,12 @@ services:
       - app_data:/backup/app_data:ro
       - /var/run/docker.sock:/var/run/docker.sock
 
-  enigmacurry:
-    image: enigmacurry/enigmacurry:latest
+  offen:
+    image: offen/offen:latest
     labels:
       - backup-volume.stop-during-backup=true
     volumes:
-      - app_data:/var/opt/enigmacurry
+      - app_data:/var/opt/offen
 
 volumes:
   webdav_backup_data:
