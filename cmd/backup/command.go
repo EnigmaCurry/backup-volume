@@ -37,6 +37,7 @@ func (c *command) runAsCommand() error {
 	}
 
 	for _, config := range configurations {
+		reconcileStoppedState(config, c.logger)
 		if err := runScript(config); err != nil {
 			return errwrap.Wrap(err, "error running script")
 		}
@@ -60,8 +61,16 @@ func (c *command) runInForeground(opts foregroundOpts) error {
 		),
 	)
 
-	if err := c.schedule(configStrategyConfd); err != nil {
+	configurations, err := c.schedule(configStrategyConfd)
+	if err != nil {
 		return errwrap.Wrap(err, "error scheduling")
+	}
+
+	// Restart anything an interrupted backup run left stopped, before the
+	// scheduler starts. This never runs from the config-reload path below: a
+	// reload must not bounce containers mid-run.
+	for _, config := range configurations {
+		reconcileStoppedState(config, c.logger)
 	}
 
 	if opts.profileCronExpression != "" {
@@ -82,7 +91,7 @@ func (c *command) runInForeground(opts foregroundOpts) error {
 			<-ctx.Done()
 			return nil
 		case <-c.reload:
-			if err := c.schedule(configStrategyConfd); err != nil {
+			if _, err := c.schedule(configStrategyConfd); err != nil {
 				return errwrap.Wrap(err, "error reloading configuration")
 			}
 		}
@@ -90,15 +99,16 @@ func (c *command) runInForeground(opts foregroundOpts) error {
 }
 
 // schedule wipes all existing schedules and enqueues all schedules available
-// using the given configuration strategy
-func (c *command) schedule(strategy configStrategy) error {
+// using the given configuration strategy. It returns the sourced configs so
+// callers can act on them (e.g. reconcile stopped-container state at startup).
+func (c *command) schedule(strategy configStrategy) ([]*Config, error) {
 	for _, id := range c.schedules {
 		c.cr.Remove(id)
 	}
 
 	configurations, err := sourceConfiguration(strategy)
 	if err != nil {
-		return errwrap.Wrap(err, "error sourcing configuration")
+		return nil, errwrap.Wrap(err, "error sourcing configuration")
 	}
 
 	for _, cfg := range configurations {
@@ -125,7 +135,7 @@ func (c *command) schedule(strategy configStrategy) error {
 		})
 
 		if err != nil {
-			return errwrap.Wrap(err, fmt.Sprintf("error adding schedule %s", config.BackupCronExpression))
+			return nil, errwrap.Wrap(err, fmt.Sprintf("error adding schedule %s", config.BackupCronExpression))
 		}
 		c.logger.Info(fmt.Sprintf("Successfully scheduled backup %s with expression %s", config.source, config.BackupCronExpression))
 		if ok := checkCronSchedule(config.BackupCronExpression); !ok {
@@ -141,7 +151,7 @@ func (c *command) schedule(strategy configStrategy) error {
 		c.schedules = append(c.schedules, id)
 	}
 
-	return nil
+	return configurations, nil
 }
 
 // must exits the program when passed an error. It should be the only

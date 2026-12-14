@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -165,6 +166,7 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 			}
 			servicesToScaleDown = append(servicesToScaleDown, handledSwarmService{
 				serviceID:           s.ID,
+				serviceName:         s.Spec.Name,
 				initialReplicaCount: *s.Spec.Mode.Replicated.Replicas,
 			})
 		}
@@ -216,9 +218,37 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 		)
 	}
 
+	// Record what is about to be stopped before stopping it, so that a crash
+	// of this process cannot leave containers down without a trace. The state
+	// lock is held for the duration of the run and released in the restart
+	// closure below. If the state directory is not usable (e.g. when running
+	// as non-root), degrade to the in-memory behavior with a warning.
+	state := newStopState(s.c, s.logger)
+	if err := state.acquire(); err != nil {
+		s.logger.Warn(
+			fmt.Sprintf(
+				"Could not persist stopped-container state, containers will not be restarted automatically if this backup is interrupted: %v",
+				err,
+			),
+		)
+		state = nil
+	}
+
 	var stoppedContainers []types.Container
 	var stopErrors []error
 	for _, container := range containersToStop {
+		name := ""
+		if len(container.Names) > 0 {
+			name = strings.TrimPrefix(container.Names[0], "/")
+		}
+		if err := state.add(stoppedEntry{
+			Kind:      "container",
+			ID:        container.ID,
+			Name:      name,
+			StoppedAt: time.Now(),
+		}); err != nil {
+			s.logger.Warn(fmt.Sprintf("Error recording stopped container %s: %v", name, err))
+		}
 		if err := s.cli.ContainerStop(context.Background(), container.ID, ctr.StopOptions{}); err != nil {
 			stopErrors = append(stopErrors, err)
 		} else {
@@ -234,6 +264,15 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 			wg.Add(1)
 			go func(svc handledSwarmService) {
 				defer wg.Done()
+				if err := state.add(stoppedEntry{
+					Kind:      "service",
+					ID:        svc.serviceID,
+					Name:      svc.serviceName,
+					Replicas:  svc.initialReplicaCount,
+					StoppedAt: time.Now(),
+				}); err != nil {
+					s.logger.Warn(fmt.Sprintf("Error recording scaled-down service %s: %v", svc.serviceName, err))
+				}
 				warnings, err := scaleService(s.cli, svc.serviceID, 0)
 				if err != nil {
 					scaleDownErrors.append(err)
@@ -282,7 +321,9 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 	}
 
 	return func() error {
+		defer state.release()
 		var restartErrors []error
+		var restartedIDs []string
 		matchedServices := map[string]bool{}
 		for _, container := range stoppedContainers {
 			if swarmServiceID, ok := container.Labels["com.docker.swarm.service.id"]; ok && isDockerSwarm {
@@ -307,16 +348,21 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 					service.Version, service.Spec, types.ServiceUpdateOptions{},
 				); err != nil {
 					restartErrors = append(restartErrors, err)
+				} else {
+					restartedIDs = append(restartedIDs, container.ID)
 				}
 				continue
 			}
 
 			if err := s.cli.ContainerStart(context.Background(), container.ID, ctr.StartOptions{}); err != nil {
 				restartErrors = append(restartErrors, err)
+			} else {
+				restartedIDs = append(restartedIDs, container.ID)
 			}
 		}
 
 		var scaleUpErrors concurrentSlice[error]
+		var restartedServiceIDs concurrentSlice[string]
 		if isDockerSwarm {
 			wg := &sync.WaitGroup{}
 			for _, svc := range servicesToScaleDown {
@@ -325,9 +371,10 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 					defer wg.Done()
 					warnings, err := scaleService(s.cli, svc.serviceID, svc.initialReplicaCount)
 					if err != nil {
-						scaleDownErrors.append(err)
+						scaleUpErrors.append(err)
 						return
 					}
+					restartedServiceIDs.append(svc.serviceID)
 					for _, warning := range warnings {
 						s.logger.Warn(
 							fmt.Sprintf("The Docker API returned a warning when scaling up service %s: %s", svc.serviceID, warning),
@@ -336,6 +383,13 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 				}(svc)
 			}
 			wg.Wait()
+		}
+
+		// Drop the records of everything that was restarted successfully.
+		// Entries that failed to restart stay on disk so the next startup
+		// reconciliation can retry them.
+		if err := state.remove(append(restartedIDs, restartedServiceIDs.value()...)...); err != nil {
+			s.logger.Warn(fmt.Sprintf("Error updating stopped-container state: %v", err))
 		}
 
 		allErrors := append(restartErrors, scaleUpErrors.value()...)
