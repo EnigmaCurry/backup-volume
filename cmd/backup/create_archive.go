@@ -4,8 +4,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 
 	"github.com/enigmacurry/backup-volume/internal/errwrap"
@@ -65,6 +67,12 @@ func (s *script) createArchive() error {
 	var filesEligibleForBackup []string
 	if err := filepath.WalkDir(backupPath, func(path string, di fs.DirEntry, err error) error {
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				// The entry was removed while the tree was being walked;
+				// there is nothing to archive, so skip it.
+				fmt.Fprintf(os.Stderr, "warning: %s was removed while archiving, skipping\n", path)
+				return nil
+			}
 			return err
 		}
 
