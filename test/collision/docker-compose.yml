@@ -7,12 +7,12 @@ services:
     environment:
       BACKUP_FILENAME: test.tar.gz
     volumes:
-      - enigmacurry_data:/backup/enigmacurry_data:ro
+      - offen_data:/backup/offen_data:ro
       - ${LOCAL_DIR:-./local}:/archive
       - /var/run/docker.sock:/var/run/docker.sock
 
-  enigmacurry:
-    image: enigmacurry/enigmacurry:latest
+  offen:
+    image: offen/offen:latest
     labels:
       - backup-volume.stop-during-backup=true
     deploy:
@@ -20,7 +20,7 @@ services:
         - backup-volume.stop-during-backup=true
       replicas: 2
     volumes:
-      - enigmacurry_data:/var/opt/enigmacurry
+      - offen_data:/var/opt/offen
 
 volumes:
-  enigmacurry_data:
+  offen_data:

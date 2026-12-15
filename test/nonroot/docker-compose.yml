@@ -20,12 +20,12 @@ services:
       - app_data:/backup/app_data:ro
       - ./01conf.env:/etc/dockervolumebackup/conf.d/01conf.env
 
-  enigmacurry:
-    image: enigmacurry/enigmacurry:latest
+  offen:
+    image: offen/offen:latest
     labels:
       - backup-volume.stop-during-backup=true
     volumes:
-      - app_data:/var/opt/enigmacurry
+      - app_data:/var/opt/offen
 
 volumes:
   app_data:
