@@ -84,6 +84,13 @@ func awaitContainerCountForService(cli *client.Client, serviceID string, count i
 	}
 }
 
+func containerDisplayName(container types.Container) string {
+	if len(container.Names) > 0 {
+		return strings.TrimPrefix(container.Names[0], "/")
+	}
+	return container.ID
+}
+
 func isSwarm(c interface {
 	Info(context.Context) (system.Info, error)
 }) (bool, error) {
@@ -237,10 +244,7 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 	var stoppedContainers []types.Container
 	var stopErrors []error
 	for _, container := range containersToStop {
-		name := ""
-		if len(container.Names) > 0 {
-			name = strings.TrimPrefix(container.Names[0], "/")
-		}
+		name := containerDisplayName(container)
 		if err := state.add(stoppedEntry{
 			Kind:      "container",
 			ID:        container.ID,
@@ -324,6 +328,8 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 		defer state.release()
 		var restartErrors []error
 		var restartedIDs []string
+		var restartedContainers []restartedContainer
+		var restartedSwarmServices concurrentSlice[restartedSwarmService]
 		matchedServices := map[string]bool{}
 		for _, container := range stoppedContainers {
 			if swarmServiceID, ok := container.Labels["com.docker.swarm.service.id"]; ok && isDockerSwarm {
@@ -350,6 +356,13 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 					restartErrors = append(restartErrors, err)
 				} else {
 					restartedIDs = append(restartedIDs, container.ID)
+					if service.Spec.Mode.Replicated != nil && service.Spec.Mode.Replicated.Replicas != nil {
+						restartedSwarmServices.append(restartedSwarmService{
+							ID:       service.ID,
+							Name:     service.Spec.Name,
+							Replicas: *service.Spec.Mode.Replicated.Replicas,
+						})
+					}
 				}
 				continue
 			}
@@ -358,6 +371,10 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 				restartErrors = append(restartErrors, err)
 			} else {
 				restartedIDs = append(restartedIDs, container.ID)
+				restartedContainers = append(restartedContainers, restartedContainer{
+					ID:   container.ID,
+					Name: containerDisplayName(container),
+				})
 			}
 		}
 
@@ -375,6 +392,11 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 						return
 					}
 					restartedServiceIDs.append(svc.serviceID)
+					restartedSwarmServices.append(restartedSwarmService{
+						ID:       svc.serviceID,
+						Name:     svc.serviceName,
+						Replicas: svc.initialReplicaCount,
+					})
 					for _, warning := range warnings {
 						s.logger.Warn(
 							fmt.Sprintf("The Docker API returned a warning when scaling up service %s: %s", svc.serviceID, warning),
@@ -417,6 +439,19 @@ func (s *script) stopContainersAndServices() (func() error, error) {
 				),
 			)
 		}
+
+		// Wait for restarted services that define a Docker healthcheck before
+		// returning to the copy phase, so an upload cannot hit a storage
+		// endpoint such as MinIO while it is still starting up.
+		waitForRestartedReady(
+			context.Background(),
+			s.cli,
+			restartedContainers,
+			restartedSwarmServices.value(),
+			s.c.BackupRestartReadyTimeout,
+			readinessPollInterval,
+			s.logger,
+		)
 
 		return nil
 	}, initialErr

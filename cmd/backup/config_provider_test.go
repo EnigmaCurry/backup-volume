@@ -4,7 +4,32 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 )
+
+func TestBackupRestartReadyTimeoutConfig(t *testing.T) {
+	none := func(string) (string, bool) { return "", false }
+	c, err := loadConfig(none)
+	if err != nil {
+		t.Fatalf("unexpected error loading defaults: %v", err)
+	}
+	if c.BackupRestartReadyTimeout != 2*time.Minute {
+		t.Errorf("expected default timeout 2m, got %s", c.BackupRestartReadyTimeout)
+	}
+
+	c, err = loadConfig(func(key string) (string, bool) {
+		if key == "BACKUP_RESTART_READY_TIMEOUT" {
+			return "30s", true
+		}
+		return "", false
+	})
+	if err != nil {
+		t.Fatalf("unexpected error loading override: %v", err)
+	}
+	if c.BackupRestartReadyTimeout != 30*time.Second {
+		t.Errorf("expected timeout 30s, got %s", c.BackupRestartReadyTimeout)
+	}
+}
 
 func TestSource(t *testing.T) {
 	tests := []struct {
