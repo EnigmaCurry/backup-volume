@@ -367,6 +367,13 @@ You can populate below template according to your requirements and use it as you
 
 # BACKUP_STOP_SERVICE_TIMEOUT="5m"
 
+# After restarting containers or scaling services back up, wait for restarted
+# containers that have a Docker healthcheck to become healthy before starting
+# the copy phase. The value is a duration as accepted by time.ParseDuration
+# (for example "2m" or "30s"). Defaults to 2 minutes; set to "0s" to disable.
+
+# BACKUP_RESTART_READY_TIMEOUT="2m"
+
 # Before stopping containers or scaling down services, the backup records them
 # in a state file in this directory. If a backup run is interrupted (e.g. the
 # process is killed), the next start of the backup container restarts anything

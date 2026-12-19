@@ -11,12 +11,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"time"
 
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/enigmacurry/backup-volume/internal/errwrap"
 	"github.com/enigmacurry/backup-volume/internal/storage"
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
 type s3Storage struct {
@@ -125,23 +126,49 @@ func (b *s3Storage) Copy(file string) error {
 	}
 
 	if _, err := b.client.FPutObject(context.Background(), b.bucket, filepath.Join(b.DestinationPath, name), file, putObjectOptions); err != nil {
-		if errResp := minio.ToErrorResponse(err); errResp.Message != "" {
-			return errwrap.Wrap(
-				nil,
-				fmt.Sprintf(
-					"error uploading backup to remote storage: [Message]: '%s', [Code]: %s, [StatusCode]: %d",
-					errResp.Message,
-					errResp.Code,
-					errResp.StatusCode,
-				),
-			)
+		var fileSize int64 = -1
+		if stat, statErr := os.Stat(file); statErr == nil {
+			fileSize = stat.Size()
 		}
-		return errwrap.Wrap(err, "error uploading backup to remote storage")
+		return formatUploadError(err, fileSize)
 	}
 
 	b.Log(storage.LogLevelInfo, b.Name(), "Uploaded a copy of backup `%s` to bucket `%s`.", file, b.bucket)
 
 	return nil
+}
+
+const maxS3SinglePutBytes = int64(5 * 1024 * 1024 * 1024)
+
+// formatUploadError turns minio-go errors into messages that describe what
+// actually happened. For objects over 5 GiB, minio-go's multipart uploader
+// falls back on an AccessDenied response and returns a synthetic
+// EntityTooLarge error claiming the object is too large for a single PUT. That
+// is misleading: the file was being uploaded in parts, and the real problem is
+// that the backend denied the multipart request (for example because it was
+// still starting up).
+func formatUploadError(err error, fileSize int64) error {
+	errResp := minio.ToErrorResponse(err)
+	if errResp.Message == "" {
+		return errwrap.Wrap(err, "error uploading backup to remote storage")
+	}
+	if errResp.Code == "EntityTooLarge" &&
+		fileSize > maxS3SinglePutBytes &&
+		strings.Contains(errResp.Message, "single PUT operation") {
+		return errwrap.Wrap(
+			nil,
+			"error uploading backup to remote storage: the storage endpoint denied the multipart upload (AccessDenied); this can happen while the endpoint is still starting up, or when its credentials lack PutObject permission",
+		)
+	}
+	return errwrap.Wrap(
+		nil,
+		fmt.Sprintf(
+			"error uploading backup to remote storage: [Message]: '%s', [Code]: %s, [StatusCode]: %d",
+			errResp.Message,
+			errResp.Code,
+			errResp.StatusCode,
+		),
+	)
 }
 
 // Prune rotates away backups according to the configuration and provided deadline for the S3/Minio storage backend.
