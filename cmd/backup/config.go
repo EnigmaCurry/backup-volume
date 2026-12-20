@@ -43,6 +43,7 @@ type Config struct {
 	BackupStopContainerLabel      string          `split_words:"true"`
 	BackupStopDuringBackupLabel   string          `split_words:"true" default:"true"`
 	BackupStopServiceTimeout      time.Duration   `split_words:"true" default:"5m"`
+	BackupRestartReadyTimeout     time.Duration   `split_words:"true" default:"2m"`
 	BackupStateDir                string          `split_words:"true" default:"/var/lib/backup-volume"`
 	BackupFromSnapshot            bool            `split_words:"true"`
 	BackupExcludeRegexp           RegexpDecoder   `split_words:"true"`

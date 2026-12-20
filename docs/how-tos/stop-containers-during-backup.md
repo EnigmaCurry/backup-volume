@@ -37,6 +37,23 @@ volumes:
   data:
 ```
 
+## Waiting for restarted containers to be ready
+
+Stopping a container and starting it again does not mean the application
+inside it is ready to serve requests. After restarting what it stopped, the
+backup waits for restarted containers that define a Docker healthcheck to
+report `healthy` before it starts copying the archive to storage. This matters
+when the backup target is itself one of the labeled containers, such as a
+local MinIO server or WebDAV service.
+
+The wait is bounded by `BACKUP_RESTART_READY_TIMEOUT` (default `2m`; set it to
+`0s` to disable the wait). If the timeout expires, the unready containers are
+logged and the copy still proceeds so an unrelated unhealthy service does not
+discard a completed archive. A container without a healthcheck is only waited
+on until Docker reports it running. Give any service that must be ready before
+the copy a readiness healthcheck. For example, MinIO exposes
+`/minio/health/ready`.
+
 ## If a backup is interrupted
 
 Before stopping a container (or scaling down a Swarm service), the backup
